@@ -1,0 +1,1 @@
+what it does, the gestures (two fingers scrolls up, three fingers scrolls down, index finger with thumb out zooms in, index finger with thumb touching zooms out, fist held 1.5 seconds closes the window), the hotkeys (Ctrl+Alt+G pauses and Ctrl+Alt+Q quits), and how to set it up (python -m venv venv, activate it, pip install -r requirements.txt, python main.py).
