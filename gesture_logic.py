@@ -13,7 +13,10 @@ def _distance(a, b):
 
 def fingers_up(hand):
     wrist = hand[0]
-    fingers = [_distance(hand[4], wrist) > _distance(hand[3], wrist)]
+    pinky_base = hand[17]
+    fingers = [
+        _distance(hand[4], pinky_base) > _distance(hand[3], pinky_base)
+    ]
     fingers.extend(
         _distance(hand[tip], wrist) > _distance(hand[pip], wrist)
         for tip, pip in zip(FINGER_TIPS, FINGER_PIPS)
@@ -21,10 +24,16 @@ def fingers_up(hand):
     return fingers
 
 
-def is_fist(fingers, pinch_distance_cm, pinch_exclusion_cm):
+def is_fist(fingers):
     if len(fingers) != 5:
         raise ValueError("Expected thumb and four finger states")
-    return not any(fingers) and pinch_distance_cm >= pinch_exclusion_cm
+    return not any(fingers)
+
+
+def is_pinch_pose(fingers, pinch_distance_cm, pinch_exclusion_cm):
+    if len(fingers) != 5:
+        raise ValueError("Expected thumb and four finger states")
+    return fingers[0] and pinch_distance_cm < pinch_exclusion_cm
 
 
 def scroll_increment(scroll_amount, elapsed_seconds, remainder):

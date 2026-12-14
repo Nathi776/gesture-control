@@ -13,7 +13,7 @@ import pyautogui
 import tkinter as tk
 
 from pynput import keyboard
-from gesture_logic import fingers_up, is_fist, scroll_increment
+from gesture_logic import fingers_up, is_fist, is_pinch_pose, scroll_increment
 
 pyautogui.PAUSE = 0
 
@@ -236,10 +236,10 @@ def main():
                     fingers = fingers_up(world)
                     label = "".join("1" if f else "0" for f in fingers)
                     dist_cm = pinch_distance(world) * 100
-                    is_pinching = dist_cm < FIST_PINCH_EXCLUSION_CM
-                    is_fist_pose = is_fist(
+                    is_pinching = is_pinch_pose(
                         fingers, dist_cm, FIST_PINCH_EXCLUSION_CM
                     )
+                    is_fist_pose = is_fist(fingers)
                     cv2.putText(frame, label, (10, 40),
                                 cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
                     cv2.putText(frame, f"pinch {dist_cm:.1f} cm", (10, 120),

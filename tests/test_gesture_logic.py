@@ -2,7 +2,7 @@ import math
 import unittest
 from types import SimpleNamespace
 
-from gesture_logic import fingers_up, is_fist, scroll_increment
+from gesture_logic import fingers_up, is_fist, is_pinch_pose, scroll_increment
 
 
 def make_hand(angle, extended):
@@ -34,10 +34,15 @@ class GestureLogicTests(unittest.TestCase):
         self.assertEqual(fingers_up(make_hand(math.pi / 2, True)),
                          [False, True, True, True, True])
 
-    def test_fist_requires_all_fingers_folded_and_no_pinch(self):
+    def test_close_fist_is_not_rejected_just_because_tips_are_close(self):
         fingers = fingers_up(make_hand(math.pi / 4, False))
-        self.assertFalse(is_fist(fingers, 2.0, 3.5))
-        self.assertTrue(is_fist(fingers, 5.0, 3.5))
+        self.assertTrue(is_fist(fingers))
+        self.assertFalse(is_pinch_pose(fingers, 2.0, 3.5))
+
+    def test_extended_thumb_pinch_is_not_a_fist_and_cancels_close(self):
+        fingers = [True, False, False, False, False]
+        self.assertFalse(is_fist(fingers))
+        self.assertTrue(is_pinch_pose(fingers, 2.0, 3.5))
 
     def test_scroll_rate_is_consistent_at_30_and_60_fps(self):
         totals = []
