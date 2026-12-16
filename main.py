@@ -13,37 +13,22 @@ import pyautogui
 import tkinter as tk
 
 from pynput import keyboard
-from gesture_logic import fingers_up, is_fist, is_pinch_pose, scroll_increment
+from gesture_logic import (
+    CloseGestureState,
+    ModeConfirmationState,
+    fingers_up,
+    is_fist,
+    is_pinch_pose,
+    scroll_increment,
+    smooth_fps,
+)
+from startup_checks import require_camera_open, require_model_file
 
 pyautogui.PAUSE = 0
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(BASE_DIR, "hand_landmarker.task")
-
-# --- Virtual Mouse Constants ---
-SCREEN_W, SCREEN_H = pyautogui.size()
-MOUSE_SMOOTHING = 0.15  # Lower = smoother but slower, Higher = more responsive but jittery (0.1 to 0.3 is ideal)
-CLICK_THRESHOLD_CM = 3.5 # Distance between thumb and index to trigger a click
-CLICK_COOLDOWN = 0.2     # Seconds to wait before allowing another click
-
-# Add to your SAVED_NAMES list so it persists in settings.json
-SAVED_NAMES = ["SCROLL_AMOUNT", "ZOOM_OUT_BELOW", "ZOOM_IN_ABOVE", 
-               "ZOOM_INTERVAL", "CONFIRM_FRAMES", "CLOSE_HOLD", 
-               "MOUSE_SMOOTHING", "CLICK_THRESHOLD_CM"]
-
-# Helper functions for smooth mouse movement
-def map_value(value, in_min, in_max, out_min, out_max):
-    """Maps a value from one range to another."""
-    return (value - in_min) * (out_max - out_min) / (in_max - in_min) + out_min
-
-def lerp(start, end, t):
-    """Linear interpolation for smoothing."""
-    return start + (end - start) * t
-
-# Mouse state variables
-mouse_x, mouse_y = SCREEN_W // 2, SCREEN_H // 2
-was_pinched = False
-last_click_time = 0.0
+CAMERA_INDEX = 0
 
 def pinch_distance(world):
     a, b = world[4], world[8]
@@ -149,6 +134,7 @@ def main():
     running = True
     enabled = True
     load_settings()
+    require_model_file(MODEL_PATH)
 
     with ExitStack() as cleanup:
         cleanup.callback(save_settings)
@@ -164,9 +150,10 @@ def main():
         landmarker = vision.HandLandmarker.create_from_options(options)
         cleanup.callback(landmarker.close)
 
-        cap = cv2.VideoCapture(0)
+        cap = cv2.VideoCapture(CAMERA_INDEX)
         cleanup.callback(cap.release)
         cleanup.callback(cv2.destroyAllWindows)
+        require_camera_open(cap, CAMERA_INDEX)
 
         hotkeys = keyboard.GlobalHotKeys({
             "<ctrl>+<alt>+g": toggle,
@@ -193,26 +180,26 @@ def main():
         tk.Button(root, text="Save settings", command=save_settings).pack(pady=4)
 
         last_zoom = 0.0
-        fist_start = None
-        last_fist_seen = time.monotonic() - FIST_GRACE
-        last_close = -CLOSE_COOLDOWN
-        fist_armed = True
-        mode = None
-        candidate = None
-        candidate_count = 0
+        close_state = CloseGestureState()
+        mode_state = ModeConfirmationState()
         scroll_remainder = 0.0
         previous_scroll_mode = None
         last_frame_time = time.monotonic()
+        fps = 0.0
 
         while running:
             success, frame = cap.read()
             if not success:
-                print("Could not read from camera")
+                print(
+                    f"Camera {CAMERA_INDEX} stopped returning frames. "
+                    "Check the connection and restart the controller."
+                )
                 break
 
             now = time.monotonic()
             elapsed = now - last_frame_time
             last_frame_time = now
+            fps = smooth_fps(fps, elapsed)
 
             frame = cv2.flip(frame, 1)
             h, w, _ = frame.shape
@@ -251,16 +238,7 @@ def main():
                 seen = None
                 is_fist_pose = False
 
-            if seen == candidate:
-                candidate_count += 1
-            else:
-                candidate = seen
-                candidate_count = 1
-
-            if candidate is not None and candidate_count >= CONFIRM_FRAMES:
-                mode = candidate
-            elif candidate is None and candidate_count >= STOP_FRAMES:
-                mode = None
+            mode = mode_state.update(seen, CONFIRM_FRAMES, STOP_FRAMES)
 
             scroll_mode = mode if mode in ("up", "down") and seen == mode else None
             if scroll_mode != previous_scroll_mode:
@@ -291,42 +269,38 @@ def main():
                 cv2.putText(frame, f"READY {LABELS[seen]}", (10, 80),
                             cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 165, 255), 2)
 
-            if not enabled:
-                cv2.putText(frame, "PAUSED (Ctrl+Alt+G)", (10, 240),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
+            status = "PAUSED" if not enabled else "ACTIVE"
+            status_color = (0, 0, 255) if not enabled else (0, 255, 0)
+            hud_gesture = "NONE"
+            if mode is not None:
+                hud_gesture = LABELS[mode]
+            elif seen is not None:
+                hud_gesture = f"READY {LABELS[seen]}"
+            cv2.rectangle(frame, (10, h - 70), (310, h - 10),
+                          (25, 25, 25), -1)
+            cv2.putText(frame, f"{status} | FPS {fps:.1f}",
+                        (20, h - 46), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.65, status_color, 2)
+            cv2.putText(frame, f"GESTURE: {hud_gesture}",
+                        (20, h - 20), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, (255, 255, 255), 1)
 
-            if is_pinching:
-                fist_start = None
-                fist_armed = True
-            if is_fist_pose:
-                last_fist_seen = now
-            released = now - last_fist_seen > FIST_GRACE
-            in_cooldown = now - last_close < CLOSE_COOLDOWN
-
-            if released:
-                fist_armed = True
-
-            if is_fist_pose and fist_armed and not in_cooldown:
-                if fist_start is None:
-                    fist_start = now
-            elif fist_start is not None and released:
-                fist_start = None
-
-            if fist_start is not None:
-                held = now - fist_start
+            held, close_triggered = close_state.update(
+                now, is_fist_pose, is_pinching,
+                CLOSE_HOLD, CLOSE_COOLDOWN, FIST_GRACE,
+            )
+            if held is not None:
                 bar = int(min(held / CLOSE_HOLD, 1) * 200)
                 cv2.rectangle(frame, (10, 150), (210, 170), (255, 255, 255), 2)
                 cv2.rectangle(frame, (10, 150), (10 + bar, 170), (0, 0, 255), -1)
                 cv2.putText(frame, "CLOSING...", (10, 200),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
-                if held >= CLOSE_HOLD:
-                    if CLOSE_ENABLED:
-                        pyautogui.hotkey("alt", "f4")
-                    else:
-                        print("TEST: would close the active window now")
-                    last_close = now
-                    fist_start = None
-                    fist_armed = False
+
+            if close_triggered:
+                if CLOSE_ENABLED:
+                    pyautogui.hotkey("alt", "f4")
+                else:
+                    print("TEST: would close the active window now")
 
             cv2.imshow("Gesture Control", frame)
             CLOSE_ENABLED = close_var.get()
